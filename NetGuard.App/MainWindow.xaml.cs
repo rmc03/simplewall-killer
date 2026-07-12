@@ -1,19 +1,137 @@
-﻿using System.Text;
+﻿using System.ComponentModel;
 using System.Windows;
-using Wpf.Ui;
-using Wpf.Ui.Appearance;
+using System.Windows.Controls;
+using System.Windows.Data;
+using NetGuard.Core;
+using NetGuard.Core.Discovery;
 using Wpf.Ui.Controls;
+using Application = System.Windows.Application;
 
 namespace NetGuard.App;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
 public partial class MainWindow : FluentWindow
 {
+    private readonly MainViewModel? _vm;
+    private readonly CollectionViewSource _viewSource = new();
+    private System.Windows.Forms.NotifyIcon? _notifyIcon;
+    private bool _forceClose;
+
     public MainWindow()
     {
         InitializeComponent();
-        ApplicationThemeManager.Apply(this);
+
+        try
+        {
+            _vm = new MainViewModel();
+        }
+        catch (NetGuardException ex)
+        {
+            System.Windows.MessageBox.Show(ex.Message, "NetGuard", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            Application.Current.Shutdown();
+            return;
+        }
+
+        DataContext = _vm;
+
+        _viewSource.Source = _vm.Apps;
+        _viewSource.Filter += ViewSource_Filter;
+        AppsGrid.ItemsSource = _viewSource.View;
+
+        SetupTray();
+    }
+
+    private void SetupTray()
+    {
+        var location = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+        System.Drawing.Icon? trayIcon = null;
+        if (!string.IsNullOrEmpty(location))
+        {
+            try
+            {
+                trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(location);
+            }
+            catch
+            {
+                trayIcon = null;
+            }
+        }
+
+        _notifyIcon = new System.Windows.Forms.NotifyIcon
+        {
+            Text = "NetGuard",
+            Icon = trayIcon,
+            Visible = true
+        };
+
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        var showItem = new System.Windows.Forms.ToolStripMenuItem("Mostrar");
+        showItem.Click += (_, _) => ShowWindow();
+        var exitItem = new System.Windows.Forms.ToolStripMenuItem("Salir");
+        exitItem.Click += (_, _) => ForceExit();
+        menu.Items.Add(showItem);
+        menu.Items.Add(exitItem);
+
+        _notifyIcon.ContextMenuStrip = menu;
+        _notifyIcon.DoubleClick += (_, _) => ShowWindow();
+    }
+
+    private void ShowWindow()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void ForceExit()
+    {
+        _forceClose = true;
+        Application.Current.Shutdown();
+    }
+
+    private void ViewSource_Filter(object sender, FilterEventArgs e)
+    {
+        if (e.Item is not AppInfo app)
+        {
+            e.Accepted = false;
+            return;
+        }
+
+        var text = SearchBox.Text?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (string.IsNullOrEmpty(text))
+        {
+            e.Accepted = true;
+            return;
+        }
+
+        var name = (app.DisplayName ?? string.Empty).ToLowerInvariant();
+        var path = (app.ExecutablePath ?? string.Empty).ToLowerInvariant();
+        e.Accepted = name.Contains(text) || path.Contains(text);
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _viewSource.View?.Refresh();
+    }
+
+    private void ToggleSwitch_StateChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleSwitch ts && ts.DataContext is AppInfo app)
+        {
+            _vm?.SetBlocked(app, ts.IsChecked == true);
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_forceClose)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+
+        _notifyIcon?.Dispose();
+        _vm?.Dispose();
+        base.OnClosing(e);
     }
 }

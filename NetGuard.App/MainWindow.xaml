@@ -5,9 +5,55 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:local="clr-namespace:NetGuard.App"
+        xmlns:helpers="clr-namespace:NetGuard.App.Helpers"
         mc:Ignorable="d"
-        Title="NetGuard" Height="450" Width="800">
+        Title="NetGuard" Height="600" Width="1000">
+    <ui:FluentWindow.Resources>
+        <helpers:AppIconConverter x:Key="IconConverter" />
+    </ui:FluentWindow.Resources>
     <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
+        <ui:TextBox x:Name="SearchBox"
+                    Grid.Row="0"
+                    Margin="12"
+                    PlaceholderText="Buscar por nombre o ruta..."
+                    TextChanged="SearchBox_TextChanged" />
+
+        <DataGrid x:Name="AppsGrid"
+                  Grid.Row="1"
+                  Margin="12"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  SelectionMode="Single"
+                  GridLinesVisibility="None">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="Aplicación" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Image Source="{Binding ExecutablePath, Converter={StaticResource IconConverter}}"
+                                       Width="20" Height="20" Margin="0,0,8,0" />
+                                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="↓ B/s" Binding="{Binding BytesReceivedPerSec}" Width="Auto" />
+                <DataGridTextColumn Header="↑ B/s" Binding="{Binding BytesSentPerSec}" Width="Auto" />
+                <DataGridTextColumn Header="↓ Total" Binding="{Binding BytesReceivedTotal}" Width="Auto" />
+                <DataGridTextColumn Header="↑ Total" Binding="{Binding BytesSentTotal}" Width="Auto" />
+                <DataGridTemplateColumn Header="Bloquear" Width="Auto">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ui:ToggleSwitch IsChecked="{Binding IsBlocked}" Checked="ToggleSwitch_StateChanged" Unchecked="ToggleSwitch_StateChanged" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
     </Grid>
 </ui:FluentWindow>
