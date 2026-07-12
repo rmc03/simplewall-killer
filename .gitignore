@@ -1,0 +1,13 @@
+## .NET build output
+bin/
+obj/
+.vs/
+
+## local NuGet package cache (offline feed)
+local-nuget/
+
+## logs / temp
+download.log
+download.err
+download.pid
+*.user

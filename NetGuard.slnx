@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="NetGuard.App/NetGuard.App.csproj" />
+  <Project Path="NetGuard.ConsoleTest/NetGuard.ConsoleTest.csproj" />
+  <Project Path="NetGuard.Core/NetGuard.Core.csproj" />
+</Solution>
