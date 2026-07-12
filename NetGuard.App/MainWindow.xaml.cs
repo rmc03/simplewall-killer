@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using NetGuard.Core;
 using NetGuard.Core.Discovery;
+using NetGuard.App.Services;
+using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
 using Application = System.Windows.Application;
 
@@ -13,6 +15,8 @@ public partial class MainWindow : FluentWindow
 {
     private readonly MainViewModel? _vm;
     private readonly CollectionViewSource _viewSource = new();
+    private readonly SettingsService _settingsService = new();
+    private readonly AppSettings _settings = new();
     private System.Windows.Forms.NotifyIcon? _notifyIcon;
     private bool _forceClose;
 
@@ -33,11 +37,25 @@ public partial class MainWindow : FluentWindow
 
         DataContext = _vm;
 
+        _settings = _settingsService.Load();
+        ApplyTheme(_settings.Theme);
+        if (_settings.WindowWidth > 0) { Width = _settings.WindowWidth; }
+        if (_settings.WindowHeight > 0) { Height = _settings.WindowHeight; }
+        if (!double.IsNaN(_settings.WindowLeft)) { Left = _settings.WindowLeft; }
+        if (!double.IsNaN(_settings.WindowTop)) { Top = _settings.WindowTop; }
+        _settingsService.SetStartWithWindows(_settings.StartWithWindows);
+
         _viewSource.Source = _vm.Apps;
         _viewSource.Filter += ViewSource_Filter;
         AppsGrid.ItemsSource = _viewSource.View;
 
         SetupTray();
+    }
+
+    private void ApplyTheme(string theme)
+    {
+        var appTheme = theme.Equals("Light", StringComparison.OrdinalIgnoreCase) ? ApplicationTheme.Light : ApplicationTheme.Dark;
+        ApplicationThemeManager.Apply(appTheme, WindowBackdropType.None, true);
     }
 
     private void SetupTray()
@@ -123,6 +141,12 @@ public partial class MainWindow : FluentWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        _settings.WindowWidth = Width;
+        _settings.WindowHeight = Height;
+        _settings.WindowLeft = Left;
+        _settings.WindowTop = Top;
+        _settingsService.Save(_settings);
+
         if (!_forceClose)
         {
             e.Cancel = true;
