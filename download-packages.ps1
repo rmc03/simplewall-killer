@@ -101,6 +101,7 @@ $processed = @{}
 $queue.Enqueue(@{Id="WPF-UI"; Version="4.3.0"})
 $queue.Enqueue(@{Id="Microsoft.Diagnostics.Tracing.TraceEvent"; Version=$null})
 $queue.Enqueue(@{Id="Microsoft.CSharp"; Version=$null})
+$queue.Enqueue(@{Id="System.Drawing.Common"; Version="10.0.9"})
 
 while ($queue.Count -gt 0) {
     $item = $queue.Dequeue()

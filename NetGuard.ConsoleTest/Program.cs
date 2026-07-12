@@ -1,12 +1,14 @@
 ﻿using NetGuard.Core;
+using NetGuard.Core.Discovery;
 using NetGuard.Core.Monitoring;
 
 try
 {
     using var monitor = new NetworkMonitor();
-    monitor.StatsUpdated += OnStatsUpdated;
+    using var discovery = new AppDiscoveryService(monitor);
+    discovery.AppsUpdated += OnAppsUpdated;
 
-    Console.WriteLine("NetGuard ETW monitor iniciado. Abre un navegador y carga una pagina.");
+    Console.WriteLine("NetGuard ETW monitor + discovery iniciado. Abre un navegador y carga una pagina.");
     Console.WriteLine("Presiona ENTER para salir.");
     Console.ReadLine();
 }
@@ -17,17 +19,29 @@ catch (NetGuardException ex)
     Environment.Exit(1);
 }
 
-static void OnStatsUpdated(object? sender, IReadOnlyDictionary<int, ProcessNetworkStats> stats)
+static void OnAppsUpdated(object? sender, EventArgs e)
 {
-    Console.Clear();
-    Console.WriteLine($"{"PID",-8} {"Proceso",-30} {"↓ B/s",-14} {"↑ B/s",-14}");
-    Console.WriteLine(new string('-', 70));
-
-    foreach (var kvp in stats.OrderByDescending(s => s.Value.BytesReceivedDelta + s.Value.BytesSentDelta))
+    if (sender is not AppDiscoveryService discovery)
     {
-        var s = kvp.Value;
-        var path = ProcessResolver.GetExecutablePath(s.ProcessId);
-        var name = path == null ? $"pid:{s.ProcessId}" : System.IO.Path.GetFileName(path);
-        Console.WriteLine($"{s.ProcessId,-8} {name,-30} {s.BytesReceivedDelta,-14} {s.BytesSentDelta,-14}");
+        return;
     }
+
+    var apps = discovery.GetApps()
+        .OrderByDescending(a => a.BytesReceivedPerSec + a.BytesSentPerSec)
+        .ToList();
+
+    Console.Clear();
+    Console.WriteLine($"{"PID",-8} {"Nombre",-28} {"↓ B/s",-12} {"↑ B/s",-12} {"Bloqueado",-10}");
+    Console.WriteLine(new string('-', 74));
+
+    foreach (var a in apps)
+    {
+        var name = a.DisplayName ?? a.ExecutablePath ?? $"pid:{a.ProcessId}";
+        Console.WriteLine($"{a.ProcessId,-8} {Truncate(name, 28),-28} {a.BytesReceivedPerSec,-12} {a.BytesSentPerSec,-12} {(a.IsBlocked ? "si" : "no"),-10}");
+    }
+}
+
+static string Truncate(string value, int max)
+{
+    return value.Length <= max ? value : value[..(max - 1)] + "…";
 }
