@@ -6,19 +6,24 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:local="clr-namespace:NetGuard.App"
         xmlns:helpers="clr-namespace:NetGuard.App.Helpers"
+        xmlns:discovery="clr-namespace:NetGuard.Core.Discovery;assembly=NetGuard.Core"
         mc:Ignorable="d"
         Title="NetGuard" Height="600" Width="1000">
     <ui:FluentWindow.Resources>
         <helpers:AppIconConverter x:Key="IconConverter" />
         <helpers:ByteSizeConverter x:Key="ByteSizeConverter" />
+        <helpers:AppStateToBrushConverter x:Key="StateBrushConverter" />
     </ui:FluentWindow.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- Settings bar -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="12,12,12,0" VerticalAlignment="Center">
             <ui:ToggleSwitch x:Name="StartWithWindowsToggle"
                              Content="Iniciar con Windows"
@@ -34,20 +39,50 @@
             </ComboBox>
         </StackPanel>
 
+        <!-- Search -->
         <ui:TextBox x:Name="SearchBox"
                     Grid.Row="1"
                     Margin="12"
                     PlaceholderText="Buscar por nombre o ruta..."
                     TextChanged="SearchBox_TextChanged" />
 
+        <!-- B.2: Section header with context -->
+        <TextBlock x:Name="SectionHeader"
+                   Grid.Row="2"
+                   Margin="14,0,14,4"
+                   FontSize="13"
+                   Opacity="0.7">
+            <TextBlock.Text>
+                <MultiBinding StringFormat="Apps con actividad de red ({0}/{1})">
+                    <Binding Path="ActiveAppsCount" />
+                    <Binding Path="TotalAppsCount" />
+                </MultiBinding>
+            </TextBlock.Text>
+        </TextBlock>
+
+        <!-- DataGrid -->
         <DataGrid x:Name="AppsGrid"
-                  Grid.Row="2"
-                  Margin="12"
+                  Grid.Row="3"
+                  Margin="12,0,12,12"
                   AutoGenerateColumns="False"
                   IsReadOnly="True"
                   SelectionMode="Single"
                   CanUserSortColumns="True"
                   GridLinesVisibility="None">
+
+            <!-- B.1: Row coloring by State -->
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Setter Property="Background"
+                            Value="{Binding State, Converter={StaticResource StateBrushConverter}}" />
+                    <Setter Property="ToolTip">
+                        <Setter.Value>
+                            <Binding Path="ExecutablePath" />
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </DataGrid.RowStyle>
+
             <DataGrid.Columns>
                 <DataGridTemplateColumn Header="Aplicación" Width="*" SortMemberPath="DisplayName">
                     <DataGridTemplateColumn.CellTemplate>
@@ -76,14 +111,51 @@
                                     Binding="{Binding BytesSentTotal, Converter={StaticResource ByteSizeConverter}}"
                                     SortMemberPath="BytesSentTotal"
                                     Width="Auto" />
+
+                <!-- B.5: First seen date column -->
+                <DataGridTextColumn Header="Agregado"
+                                    Binding="{Binding FirstSeenUtc, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}"
+                                    SortMemberPath="FirstSeenUtc"
+                                    Width="Auto" />
+
+                <!-- Block toggle: disabled for Protected processes -->
                 <DataGridTemplateColumn Header="Bloquear" Width="Auto">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <ui:ToggleSwitch IsChecked="{Binding IsBlocked}" Checked="ToggleSwitch_StateChanged" Unchecked="ToggleSwitch_StateChanged" />
+                            <ui:ToggleSwitch IsChecked="{Binding IsBlocked}"
+                                             Checked="ToggleSwitch_StateChanged"
+                                             Unchecked="ToggleSwitch_StateChanged">
+                                <ui:ToggleSwitch.Style>
+                                    <Style TargetType="ui:ToggleSwitch">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static discovery:AppState.Protected}">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                                <Setter Property="ToolTip" Value="Proceso protegido del sistema" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ui:ToggleSwitch.Style>
+                            </ui:ToggleSwitch>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
+
+        <!-- B.3: Status bar -->
+        <Border Grid.Row="4" Padding="14,6" Opacity="0.7">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Margin="0,0,20,0">
+                    <TextBlock.Text>
+                        <Binding Path="BlockedAppsCount" StringFormat="Apps bloqueadas: {0}" />
+                    </TextBlock.Text>
+                </TextBlock>
+                <TextBlock>
+                    <TextBlock.Text>
+                        <Binding Path="IdleAppsCount" StringFormat="Apps sin tráfico: {0}" />
+                    </TextBlock.Text>
+                </TextBlock>
+            </StackPanel>
+        </Border>
     </Grid>
 </ui:FluentWindow>

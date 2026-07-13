@@ -7,6 +7,7 @@ namespace NetGuard.Core.Discovery;
 public sealed class AppDiscoveryService : IDisposable
 {
     private readonly NetworkMonitor _monitor;
+    private readonly AppRegistry _registry = new();
 
     /// <summary>
     /// Keyed by executable path (case-insensitive) — one entry per unique app,
@@ -57,7 +58,7 @@ public sealed class AppDiscoveryService : IDisposable
             {
                 ExecutablePath = p,
                 DisplayName = ResolveDisplayName(pid, p),
-                FirstSeenUtc = DateTime.UtcNow
+                FirstSeenUtc = _registry.GetOrRegister(p)
             });
 
             // Track this PID under the existing AppInfo
