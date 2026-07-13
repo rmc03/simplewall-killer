@@ -43,6 +43,17 @@ public partial class MainWindow : FluentWindow
         if (_settings.WindowHeight > 0) { Height = _settings.WindowHeight; }
         if (!double.IsNaN(_settings.WindowLeft)) { Left = _settings.WindowLeft; }
         if (!double.IsNaN(_settings.WindowTop)) { Top = _settings.WindowTop; }
+
+        StartWithWindowsToggle.IsChecked = _settings.StartWithWindows;
+        foreach (var item in ThemeCombo.Items.OfType<System.Windows.Controls.ComboBoxItem>())
+        {
+            if (string.Equals(item.Tag as string, _settings.Theme, StringComparison.OrdinalIgnoreCase))
+            {
+                ThemeCombo.SelectedItem = item;
+                break;
+            }
+        }
+
         _settingsService.SetStartWithWindows(_settings.StartWithWindows);
 
         _viewSource.Source = _vm.Apps;
@@ -58,9 +69,41 @@ public partial class MainWindow : FluentWindow
         ApplicationThemeManager.Apply(appTheme, WindowBackdropType.None, true);
     }
 
+    private static string GetExecutablePath()
+    {
+        try
+        {
+            return System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private void StartWithWindowsToggle_StateChanged(object sender, RoutedEventArgs e)
+    {
+        _settings.StartWithWindows = StartWithWindowsToggle.IsChecked == true;
+        _settingsService.SetStartWithWindows(_settings.StartWithWindows);
+        _settingsService.Save(_settings);
+    }
+
+    private void ThemeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (ThemeCombo.SelectedItem is not System.Windows.Controls.ComboBoxItem item)
+        {
+            return;
+        }
+
+        var theme = item.Tag as string ?? "Dark";
+        _settings.Theme = theme;
+        ApplyTheme(theme);
+        _settingsService.Save(_settings);
+    }
+
     private void SetupTray()
     {
-        var location = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+        var location = GetExecutablePath();
         System.Drawing.Icon? trayIcon = null;
         if (!string.IsNullOrEmpty(location))
         {

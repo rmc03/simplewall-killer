@@ -102,6 +102,10 @@ $queue.Enqueue(@{Id="WPF-UI"; Version="4.3.0"})
 $queue.Enqueue(@{Id="Microsoft.Diagnostics.Tracing.TraceEvent"; Version=$null})
 $queue.Enqueue(@{Id="Microsoft.CSharp"; Version=$null})
 $queue.Enqueue(@{Id="System.Drawing.Common"; Version="10.0.9"})
+$queue.Enqueue(@{Id="Microsoft.NETCore.App.Runtime.win-x64"; Version="10.0.9"})
+$queue.Enqueue(@{Id="Microsoft.WindowsDesktop.App.Runtime.win-x64"; Version="10.0.9"})
+$queue.Enqueue(@{Id="Microsoft.NETCore.App.Host.win-x64"; Version="10.0.9"})
+$queue.Enqueue(@{Id="Microsoft.NET.ILLink.Tasks"; Version=$null})
 
 while ($queue.Count -gt 0) {
     $item = $queue.Dequeue()

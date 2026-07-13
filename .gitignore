@@ -10,4 +10,5 @@ local-nuget/
 download.log
 download.err
 download.pid
+publish.log
 *.user

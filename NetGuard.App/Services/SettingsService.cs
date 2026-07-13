@@ -70,7 +70,7 @@ public sealed class SettingsService
 
             if (enable)
             {
-                var exe = System.Reflection.Assembly.GetEntryAssembly()?.Location ?? string.Empty;
+                var exe = GetExecutablePath();
                 if (!string.IsNullOrEmpty(exe))
                 {
                     key.SetValue("NetGuard", exe);
@@ -84,6 +84,18 @@ public sealed class SettingsService
         catch
         {
             // ignore
+        }
+    }
+
+    private static string GetExecutablePath()
+    {
+        try
+        {
+            return System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 }

@@ -165,18 +165,19 @@ Objetivo de la fase: una consola de prueba que imprima en tiempo real bytes envi
 
 ## Fase 6 — Persistencia
 
-- [ ] **6.1** `SettingsService` guardando en `%LOCALAPPDATA%\NetGuard\settings.json` (tamaño/posición de ventana, tema) con `System.Text.Json`.
-- [ ] **6.2** (opcional, no bloqueante) "Iniciar con Windows" vía `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- [x] **6.1** `SettingsService` guardando en `%LOCALAPPDATA%\NetGuard\settings.json` (tamaño/posición de ventana, tema) con `System.Text.Json`.
+- [x] **6.2** (opcional, no bloqueante) "Iniciar con Windows" vía `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (UI de toggle + selector de tema añadidos en `MainWindow`).
 
 ---
 
 ## Fase 7 — Empaquetado
 
-- [ ] **7.1**
+- [x] **7.1**
   ```
   dotnet publish NetGuard.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
   ```
-- [ ] **7.2** `<ApplicationIcon>app.ico</ApplicationIcon>` en `NetGuard.App.csproj`.
+  (los runtime packs 10.0.9 se añadieron a `local-nuget/` para permitir publish 100% offline).
+- [x] **7.2** `<ApplicationIcon>app.ico</ApplicationIcon>` en `NetGuard.App.csproj` (icono placeholder generado offline).
 - [ ] **7.3** Probar el `.exe` publicado en una máquina sin SDK de .NET instalado (gracias a `--self-contained`), confirmando que sigue pidiendo UAC y arranca bien.
 
 ---

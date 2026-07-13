@@ -17,8 +17,8 @@ and ships as a single, portable executable.
 | 3 | Application discovery + icons | ⏳ Planned |
 | 4 | Coordinator + UI thread marshaling | ⏳ Planned |
 | 5 | WPF-UI interface (DataGrid, ToggleSwitch, search, tray) | ⏳ Planned |
-| 6 | Persistence (settings JSON, start with Windows) | ⏳ Planned |
-| 7 | Single-file self-contained packaging | ⏳ Planned |
+| 6 | Persistence (settings JSON, start with Windows, theme) | ✅ Done |
+| 7 | Single-file self-contained packaging | ⏳ Publish done — runtime test pending (7.3) |
 
 See [`TODO.md`](TODO.md) for the full, phase-by-phase implementation plan.
 
