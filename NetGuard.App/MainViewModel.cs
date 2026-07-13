@@ -6,6 +6,7 @@ using NetGuard.Core;
 using NetGuard.Core.Blocking;
 using NetGuard.Core.Discovery;
 using NetGuard.Core.Monitoring;
+using NetGuard.App.Services;
 
 namespace NetGuard.App;
 
@@ -13,6 +14,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SynchronizationContext _uiContext;
     private readonly NetworkMonitor _monitor;
+    private readonly WfpFirewallManager _firewall;
     private readonly AppMonitorCoordinator _coordinator;
     private readonly ObservableCollection<AppInfo> _apps = new();
 
@@ -54,11 +56,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         private set => SetField(ref _idleAppsCount, value);
     }
 
-    public MainViewModel()
+    public MainViewModel(SettingsService settingsService, AppSettings settings)
     {
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
         _monitor = new NetworkMonitor();
-        _coordinator = new AppMonitorCoordinator(_monitor, new FirewallRuleManager());
+        _firewall = new WfpFirewallManager();
+
+        // Migración única COM -> WFP (Fase C.2).
+        if (!settings.WfpMigrationDone)
+        {
+            FirewallMigration.MigrateComRulesToWfp(_firewall);
+            settings.WfpMigrationDone = true;
+            settingsService.Save(settings);
+        }
+
+        _coordinator = new AppMonitorCoordinator(_monitor, _firewall);
         _coordinator.AppsUpdated += OnAppsUpdated;
     }
 
@@ -157,6 +169,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _coordinator.AppsUpdated -= OnAppsUpdated;
         _coordinator.Dispose();
         _monitor.Dispose();
+        _firewall.Dispose();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

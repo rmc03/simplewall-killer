@@ -11,6 +11,12 @@ public sealed class AppSettings
     public double WindowTop { get; set; } = double.NaN;
     public string Theme { get; set; } = "Dark";
     public bool StartWithWindows { get; set; }
+
+    /// <summary>Migración COM -> WFP ya realizada (Fase C.2). Se ejecuta una sola vez.</summary>
+    public bool WfpMigrationDone { get; set; }
+
+    /// <summary>Modo bloqueo por defecto (block-all). Reservado para C.4; off por defecto.</summary>
+    public bool DefaultBlockEnabled { get; set; }
 }
 
 public sealed class SettingsService

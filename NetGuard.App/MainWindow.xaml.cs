@@ -16,7 +16,7 @@ public partial class MainWindow : FluentWindow
     private readonly MainViewModel? _vm;
     private readonly CollectionViewSource _viewSource = new();
     private readonly SettingsService _settingsService = new();
-    private readonly AppSettings _settings = new();
+    private readonly AppSettings _settings;
     private System.Windows.Forms.NotifyIcon? _notifyIcon;
     private bool _forceClose;
 
@@ -24,9 +24,11 @@ public partial class MainWindow : FluentWindow
     {
         InitializeComponent();
 
+        _settings = _settingsService.Load();
+
         try
         {
-            _vm = new MainViewModel();
+            _vm = new MainViewModel(_settingsService, _settings);
         }
         catch (NetGuardException ex)
         {
@@ -37,7 +39,6 @@ public partial class MainWindow : FluentWindow
 
         DataContext = _vm;
 
-        _settings = _settingsService.Load();
         ApplyTheme(_settings.Theme);
         if (_settings.WindowWidth > 0) { Width = _settings.WindowWidth; }
         if (_settings.WindowHeight > 0) { Height = _settings.WindowHeight; }

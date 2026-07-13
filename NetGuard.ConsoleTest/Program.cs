@@ -109,8 +109,96 @@ internal class Program
         catch (Exception ex) { Console.WriteLine($"  FALLO {name}: {ex.GetType().Name}: {ex.Message}"); }
     }
 
+    static bool IsAdmin()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var principal = new System.Security.Principal.WindowsPrincipal(identity);
+        return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    // Prueba de la implementacion real de Core: NetGuard.Core.Blocking.WfpFirewallManager.
+    // Uso: NetGuard.ConsoleTest.exe manager [rutaExe]
+    static int ManagerTest(string[] args)
+    {
+        Console.WriteLine("NetGuard WfpFirewallManager Test (Fase C.1)");
+        Console.WriteLine("-------------------------------------------");
+
+        if (!IsAdmin())
+        {
+            Console.WriteLine("ERROR FATAL: Ejecutar como Administrador.");
+            return 1;
+        }
+
+        string target = args.Length > 1 ? args[1] : @"C:\Windows\System32\curl.exe";
+        if (!System.IO.File.Exists(target))
+        {
+            Console.WriteLine($"No existe el ejecutable objetivo: {target}");
+            Console.WriteLine("Pasa una ruta valida: NetGuard.ConsoleTest.exe manager \"C:\\ruta\\app.exe\"");
+            Console.ReadKey();
+            return 1;
+        }
+
+        try
+        {
+            using var fw = new NetGuard.Core.Blocking.WfpFirewallManager();
+
+            Console.WriteLine($"Bloqueando: {target}");
+            fw.BlockApplication(target);
+            Console.WriteLine($"  IsBlocked = {fw.IsBlocked(target)}");
+            Console.WriteLine($"  Bloqueadas: {string.Join(", ", fw.GetAllBlockedExecutables())}");
+
+            Console.WriteLine($"\n[!] '{System.IO.Path.GetFileName(target)}' NO deberia tener internet [!]");
+            Console.WriteLine($"Prueba en otra consola: \"{target}\" https://example.com  (debe fallar/timeout)");
+            Countdown(30);
+
+            Console.WriteLine("\nDesbloqueando...");
+            fw.UnblockApplication(target);
+            Console.WriteLine($"  IsBlocked = {fw.IsBlocked(target)}");
+
+            Console.WriteLine("\n--- Prueba de bloqueo por defecto (EnableDefaultBlock) ---");
+            Console.WriteLine("Activando block-all + excepciones (loopback/DNS/DHCP)...");
+            fw.EnableDefaultBlock();
+            Console.WriteLine($"  IsDefaultBlockEnabled = {fw.IsDefaultBlockEnabled()}");
+            Console.WriteLine("[!] INTERNET DEBERIA ESTAR BLOQUEADO (excepto DNS/localhost) [!]");
+            Countdown(30);
+
+            Console.WriteLine("\nDesactivando bloqueo por defecto...");
+            fw.DisableDefaultBlock();
+            Console.WriteLine($"  IsDefaultBlockEnabled = {fw.IsDefaultBlockEnabled()}");
+
+            Console.WriteLine("\nPrueba de manager completada.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("\n=== EXCEPCION ===");
+            Console.WriteLine(ex.ToString());
+            return 1;
+        }
+        finally
+        {
+            Console.WriteLine("\nPresiona una tecla para salir.");
+            Console.ReadKey();
+        }
+    }
+
+    static void Countdown(int seconds)
+    {
+        for (int i = seconds; i > 0; i--)
+        {
+            Console.Write($"\rTiempo restante: {i}s   ");
+            Thread.Sleep(1000);
+        }
+        Console.WriteLine();
+    }
+
     static int Main(string[] args)
     {
+        if (args.Length > 0 && string.Equals(args[0], "manager", StringComparison.OrdinalIgnoreCase))
+        {
+            return ManagerTest(args);
+        }
+
         SelfTest();
 
         Console.WriteLine("NetGuard WFP Test (Fase C.0)");

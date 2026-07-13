@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 namespace NetGuard.Core.Blocking;
 
 [SupportedOSPlatform("windows")]
-public sealed class FirewallRuleManager
+public sealed class FirewallRuleManager : IFirewallManager
 {
     private const string RulePrefix = "NetGuard_Block_";
 

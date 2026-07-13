@@ -6,13 +6,13 @@ namespace NetGuard.Core;
 
 public sealed class AppMonitorCoordinator : IDisposable
 {
-    private readonly FirewallRuleManager _firewall;
+    private readonly IFirewallManager _firewall;
     private readonly AppDiscoveryService _discovery;
     private HashSet<string> _blockedExecutables;
 
     public event EventHandler? AppsUpdated;
 
-    public AppMonitorCoordinator(NetworkMonitor monitor, FirewallRuleManager firewall)
+    public AppMonitorCoordinator(NetworkMonitor monitor, IFirewallManager firewall)
     {
         _firewall = firewall;
         _discovery = new AppDiscoveryService(monitor);

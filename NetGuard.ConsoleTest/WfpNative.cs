@@ -28,13 +28,15 @@ internal static class WfpNative
     public const uint FWP_ACTION_PERMIT = 0x00000002 | FWP_ACTION_FLAG_TERMINATING;  // 0x1002
     public const uint FWP_ACTION_CALLOUT_TERMINATING = 0x00000003 | FWP_ACTION_FLAG_TERMINATING; // 0x1003
 
-    // ---- FWP_DATA_TYPE ----
+    // ---- FWP_DATA_TYPE (fwptypes.h, valores oficiales) ----
+    // 0=EMPTY 1=UINT8 2=UINT16 3=UINT32 4=UINT64 5=INT8 6=INT16 7=INT32
+    // 8=INT64 9=FLOAT 10=DOUBLE 11=BYTE_ARRAY16 12=BYTE_BLOB ...
     public const int FWP_EMPTY = 0;
     public const int FWP_UINT8 = 1;
     public const int FWP_UINT16 = 2;
     public const int FWP_UINT32 = 3;
     public const int FWP_UINT64 = 4;
-    public const int FWP_BYTE_BLOB_TYPE = 6;
+    public const int FWP_BYTE_BLOB_TYPE = 12;
 
     // ---- FWP_MATCH_TYPE (valores exactos del enum en fwptypes.h) ----
     // 0=EQUAL 1=GREATER 2=LESS 3=GE 4=LE 5=RANGE 6=FLAGS_ALL_SET
