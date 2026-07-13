@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using NetGuard.Core;
 using NetGuard.Core.Blocking;
@@ -7,15 +9,50 @@ using NetGuard.Core.Monitoring;
 
 namespace NetGuard.App;
 
-public sealed class MainViewModel : IDisposable
+public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly SynchronizationContext _uiContext;
     private readonly NetworkMonitor _monitor;
     private readonly AppMonitorCoordinator _coordinator;
     private readonly ObservableCollection<AppInfo> _apps = new();
-    private readonly Dictionary<int, AppInfo> _viewIndex = new();
+
+    /// <summary>
+    /// Index by ExecutablePath (case-insensitive) — one UI AppInfo per unique app.
+    /// Mutating existing entries instead of replacing them keeps DataGrid bindings alive.
+    /// </summary>
+    private readonly Dictionary<string, AppInfo> _viewIndex =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private int _activeAppsCount;
+    private int _totalAppsCount;
+    private int _blockedAppsCount;
+    private int _idleAppsCount;
 
     public ObservableCollection<AppInfo> Apps => _apps;
+
+    public int ActiveAppsCount
+    {
+        get => _activeAppsCount;
+        private set => SetField(ref _activeAppsCount, value);
+    }
+
+    public int TotalAppsCount
+    {
+        get => _totalAppsCount;
+        private set => SetField(ref _totalAppsCount, value);
+    }
+
+    public int BlockedAppsCount
+    {
+        get => _blockedAppsCount;
+        private set => SetField(ref _blockedAppsCount, value);
+    }
+
+    public int IdleAppsCount
+    {
+        get => _idleAppsCount;
+        private set => SetField(ref _idleAppsCount, value);
+    }
 
     public MainViewModel()
     {
@@ -30,35 +67,84 @@ public sealed class MainViewModel : IDisposable
         _uiContext.Post(_ =>
         {
             var current = _coordinator.GetApps();
-            var seen = new HashSet<int>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            int active = 0;
+            int blocked = 0;
+            int idle = 0;
 
             foreach (var src in current)
             {
-                seen.Add(src.ProcessId);
-                if (!_viewIndex.TryGetValue(src.ProcessId, out var dst))
+                if (src.ExecutablePath == null)
                 {
-                    dst = new AppInfo { ProcessId = src.ProcessId };
-                    _viewIndex[src.ProcessId] = dst;
+                    continue;
+                }
+
+                seen.Add(src.ExecutablePath);
+
+                if (!_viewIndex.TryGetValue(src.ExecutablePath, out var dst))
+                {
+                    // New app — create a UI-side AppInfo and add to the collection
+                    dst = new AppInfo { ExecutablePath = src.ExecutablePath };
+                    _viewIndex[src.ExecutablePath] = dst;
                     _apps.Add(dst);
                 }
 
-                dst.ExecutablePath = src.ExecutablePath;
+                // Mutate existing UI AppInfo — keeps DataGrid row bindings alive,
+                // which means INotifyPropertyChanged actually reaches the UI.
                 dst.DisplayName = src.DisplayName;
                 dst.IsBlocked = src.IsBlocked;
+                dst.State = src.State;
+                dst.FirstSeenUtc = src.FirstSeenUtc;
                 dst.BytesSentTotal = src.BytesSentTotal;
                 dst.BytesReceivedTotal = src.BytesReceivedTotal;
                 dst.BytesSentPerSec = src.BytesSentPerSec;
                 dst.BytesReceivedPerSec = src.BytesReceivedPerSec;
-            }
 
-            foreach (var pid in _viewIndex.Keys.ToList())
-            {
-                if (!seen.Contains(pid))
+                // Sync PIDs
+                lock (dst.ProcessIds)
                 {
-                    _apps.Remove(_viewIndex[pid]);
-                    _viewIndex.Remove(pid);
+                    dst.ProcessIds.Clear();
+                    lock (src.ProcessIds)
+                    {
+                        foreach (var pid in src.ProcessIds)
+                        {
+                            dst.ProcessIds.Add(pid);
+                        }
+                    }
+                }
+
+                // Stats counters
+                if (src.BytesSentPerSec > 0 || src.BytesReceivedPerSec > 0)
+                {
+                    active++;
+                }
+                else
+                {
+                    idle++;
+                }
+
+                if (src.IsBlocked)
+                {
+                    blocked++;
                 }
             }
+
+            // Remove apps that are no longer reported (shouldn't happen with
+            // the new "keep rows forever" logic, but defensive)
+            foreach (var path in _viewIndex.Keys.ToList())
+            {
+                if (!seen.Contains(path))
+                {
+                    _apps.Remove(_viewIndex[path]);
+                    _viewIndex.Remove(path);
+                }
+            }
+
+            TotalAppsCount = _apps.Count;
+            ActiveAppsCount = active;
+            BlockedAppsCount = blocked;
+            IdleAppsCount = idle;
         }, null);
     }
 
@@ -71,5 +157,24 @@ public sealed class MainViewModel : IDisposable
         _coordinator.AppsUpdated -= OnAppsUpdated;
         _coordinator.Dispose();
         _monitor.Dispose();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        OnPropertyChanged(propertyName);
+        return true;
     }
 }

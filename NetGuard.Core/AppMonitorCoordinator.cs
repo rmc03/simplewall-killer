@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using NetGuard.Core.Blocking;
 using NetGuard.Core.Discovery;
 using NetGuard.Core.Monitoring;
@@ -29,7 +28,14 @@ public sealed class AppMonitorCoordinator : IDisposable
         {
             if (app.ExecutablePath != null)
             {
-                app.IsBlocked = _blockedExecutables.Contains(app.ExecutablePath);
+                var isBlocked = _blockedExecutables.Contains(app.ExecutablePath);
+                app.IsBlocked = isBlocked;
+
+                // Don't override Protected state set by AppDiscoveryService
+                if (app.State != AppState.Protected)
+                {
+                    app.State = isBlocked ? AppState.Blocked : AppState.Allowed;
+                }
             }
         }
 
@@ -45,15 +51,40 @@ public sealed class AppMonitorCoordinator : IDisposable
 
         if (app.IsBlocked)
         {
-            _firewall.UnblockApplication(app.ExecutablePath);
-            _blockedExecutables.Remove(app.ExecutablePath);
-            app.IsBlocked = false;
+            SetBlocked(app, false);
         }
         else
+        {
+            SetBlocked(app, true);
+        }
+    }
+
+    public void SetBlocked(AppInfo app, bool blocked)
+    {
+        if (app.ExecutablePath == null)
+        {
+            return;
+        }
+
+        // Don't allow blocking protected system processes
+        if (app.State == AppState.Protected)
+        {
+            return;
+        }
+
+        if (blocked)
         {
             _firewall.BlockApplication(app.ExecutablePath);
             _blockedExecutables.Add(app.ExecutablePath);
             app.IsBlocked = true;
+            app.State = AppState.Blocked;
+        }
+        else
+        {
+            _firewall.UnblockApplication(app.ExecutablePath);
+            _blockedExecutables.Remove(app.ExecutablePath);
+            app.IsBlocked = false;
+            app.State = AppState.Allowed;
         }
     }
 

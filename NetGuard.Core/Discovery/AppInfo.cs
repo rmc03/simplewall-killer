@@ -12,8 +12,19 @@ public sealed class AppInfo : INotifyPropertyChanged
     private long _bytesReceivedTotal;
     private long _bytesSentPerSec;
     private long _bytesReceivedPerSec;
+    private AppState _state = AppState.Allowed;
+    private DateTime _firstSeenUtc = DateTime.UtcNow;
 
-    public int ProcessId { get; init; }
+    /// <summary>
+    /// All PIDs currently associated with this executable path.
+    /// Multiple processes of the same app share one AppInfo.
+    /// </summary>
+    public HashSet<int> ProcessIds { get; } = new();
+
+    /// <summary>
+    /// Convenience accessor — returns the first PID (or 0 if none active).
+    /// </summary>
+    public int ProcessId => ProcessIds.Count > 0 ? ProcessIds.First() : 0;
 
     public string? ExecutablePath
     {
@@ -31,6 +42,18 @@ public sealed class AppInfo : INotifyPropertyChanged
     {
         get => _isBlocked;
         set => SetField(ref _isBlocked, value);
+    }
+
+    public AppState State
+    {
+        get => _state;
+        set => SetField(ref _state, value);
+    }
+
+    public DateTime FirstSeenUtc
+    {
+        get => _firstSeenUtc;
+        set => SetField(ref _firstSeenUtc, value);
     }
 
     public long BytesSentTotal
