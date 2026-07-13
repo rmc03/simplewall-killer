@@ -1,4 +1,4 @@
-﻿<ui:FluentWindow x:Class="NetGuard.App.MainWindow"
+<ui:FluentWindow x:Class="NetGuard.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -10,28 +10,46 @@
         Title="NetGuard" Height="600" Width="1000">
     <ui:FluentWindow.Resources>
         <helpers:AppIconConverter x:Key="IconConverter" />
+        <helpers:ByteSizeConverter x:Key="ByteSizeConverter" />
     </ui:FluentWindow.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="12,12,12,0" VerticalAlignment="Center">
+            <ui:ToggleSwitch x:Name="StartWithWindowsToggle"
+                             Content="Iniciar con Windows"
+                             Margin="0,0,16,0"
+                             Checked="StartWithWindowsToggle_StateChanged"
+                             Unchecked="StartWithWindowsToggle_StateChanged" />
+            <TextBlock Text="Tema:" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <ComboBox x:Name="ThemeCombo"
+                         Width="120"
+                         SelectionChanged="ThemeCombo_SelectionChanged">
+                <ComboBoxItem Content="Dark" Tag="Dark" />
+                <ComboBoxItem Content="Light" Tag="Light" />
+            </ComboBox>
+        </StackPanel>
+
         <ui:TextBox x:Name="SearchBox"
-                    Grid.Row="0"
+                    Grid.Row="1"
                     Margin="12"
                     PlaceholderText="Buscar por nombre o ruta..."
                     TextChanged="SearchBox_TextChanged" />
 
         <DataGrid x:Name="AppsGrid"
-                  Grid.Row="1"
+                  Grid.Row="2"
                   Margin="12"
                   AutoGenerateColumns="False"
                   IsReadOnly="True"
                   SelectionMode="Single"
+                  CanUserSortColumns="True"
                   GridLinesVisibility="None">
             <DataGrid.Columns>
-                <DataGridTemplateColumn Header="Aplicación" Width="*">
+                <DataGridTemplateColumn Header="Aplicación" Width="*" SortMemberPath="DisplayName">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -42,10 +60,22 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="↓ B/s" Binding="{Binding BytesReceivedPerSec}" Width="Auto" />
-                <DataGridTextColumn Header="↑ B/s" Binding="{Binding BytesSentPerSec}" Width="Auto" />
-                <DataGridTextColumn Header="↓ Total" Binding="{Binding BytesReceivedTotal}" Width="Auto" />
-                <DataGridTextColumn Header="↑ Total" Binding="{Binding BytesSentTotal}" Width="Auto" />
+                <DataGridTextColumn Header="↓ B/s"
+                                    Binding="{Binding BytesReceivedPerSec, Converter={StaticResource ByteSizeConverter}, ConverterParameter=persec}"
+                                    SortMemberPath="BytesReceivedPerSec"
+                                    Width="Auto" />
+                <DataGridTextColumn Header="↑ B/s"
+                                    Binding="{Binding BytesSentPerSec, Converter={StaticResource ByteSizeConverter}, ConverterParameter=persec}"
+                                    SortMemberPath="BytesSentPerSec"
+                                    Width="Auto" />
+                <DataGridTextColumn Header="↓ Total"
+                                    Binding="{Binding BytesReceivedTotal, Converter={StaticResource ByteSizeConverter}}"
+                                    SortMemberPath="BytesReceivedTotal"
+                                    Width="Auto" />
+                <DataGridTextColumn Header="↑ Total"
+                                    Binding="{Binding BytesSentTotal, Converter={StaticResource ByteSizeConverter}}"
+                                    SortMemberPath="BytesSentTotal"
+                                    Width="Auto" />
                 <DataGridTemplateColumn Header="Bloquear" Width="Auto">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
