@@ -2,6 +2,7 @@
 bin/
 obj/
 .vs/
+artifacts/
 
 ## local NuGet package cache (offline feed)
 local-nuget/
@@ -12,3 +13,18 @@ download.err
 download.pid
 publish.log
 *.user
+*.suo
+*.vsidx
+
+## local helper scripts / tooling (not part of the app)
+*.bat
+PanicButton.bat
+
+## editor / OS cruft
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+## local planning / scratch docs (not published to the repo)
+TODO*.md

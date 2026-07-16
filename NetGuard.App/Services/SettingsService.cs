@@ -17,6 +17,13 @@ public sealed class AppSettings
 
     /// <summary>Modo bloqueo por defecto (block-all). Reservado para C.4; off por defecto.</summary>
     public bool DefaultBlockEnabled { get; set; }
+
+    /// <summary>
+    /// Dev: false (seguro). Los filtros WFP de la app son dinámicos y se auto-limpian
+    /// si el proceso muere. Poner true al finalizar C.4 / release de producción, cuando
+    /// el bloqueo por defecto deba sobrevivir a reinicios. Ver TODO-emergencia.md.
+    /// </summary>
+    public bool PersistentWfpFilters { get; set; }
 }
 
 public sealed class SettingsService

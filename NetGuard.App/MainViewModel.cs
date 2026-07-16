@@ -60,7 +60,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _uiContext = SynchronizationContext.Current ?? new SynchronizationContext();
         _monitor = new NetworkMonitor();
-        _firewall = new WfpFirewallManager();
+        _firewall = new WfpFirewallManager(persistent: settings.PersistentWfpFilters);
 
         // Migración única COM -> WFP (Fase C.2).
         if (!settings.WfpMigrationDone)

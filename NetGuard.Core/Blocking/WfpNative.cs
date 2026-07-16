@@ -18,7 +18,7 @@ namespace NetGuard.Core.Blocking;
 /// GUIDs de capa/condición verificados contra fwpmu.h oficial.
 /// </summary>
 [SupportedOSPlatform("windows")]
-internal static class WfpNative
+public static class WfpNative
 {
     // ---- auth / sesion ----
     public const uint RPC_C_AUTHN_WINNT = 10;
@@ -34,6 +34,7 @@ internal static class WfpNative
     // ---- HRESULTs relevantes ----
     public const uint FWP_E_ALREADY_EXISTS = 0x80320009;
     public const uint FWP_E_FILTER_NOT_FOUND = 0x80320003;
+    public const uint FWP_E_NOT_FOUND = 0x80320003;
 
     // ---- FWP_ACTION_TYPE ----
     // Los tipos block/permit deben llevar el flag TERMINATING (0x1000).
@@ -194,6 +195,189 @@ internal static class WfpNative
         [MarshalAs(UnmanagedType.LPWStr)] public string? username;
         public int kernelMode;
     }
+
+    // ===================== NET EVENTS (FWP_NET_EVENT4, Win10 2004+) =====================
+
+    public const uint FWP_NET_EVENT_FLAG_NONE = 0x00000000;
+    public const uint FWPM_NET_EVENT_LISTENER_IPV4 = 0x00000008;
+
+    public enum FWP_NET_EVENT_TYPE : uint
+    {
+        FWP_NET_EVENT_TYPE_INVALID = 0,
+        FWP_NET_EVENT_TYPE_CLASSIFY_DROP = 1,
+        FWP_NET_EVENT_TYPE_CLASSIFY_ALLOW = 2,
+        FWP_NET_EVENT_TYPE_CLASSIFY_DROP_MAC = 3,
+        FWP_NET_EVENT_TYPE_IPSEC_KERNEL_DROP = 4,
+        FWP_NET_EVENT_TYPE_IPSEC_DOSP_DROP = 5,
+        FWP_NET_EVENT_TYPE_CLASSIFY_ALE_REAUTH_DROP = 6,
+        FWP_NET_EVENT_TYPE_CAPABILITY_DROP = 7,
+        FWP_NET_EVENT_TYPE_CLASSIFY_DROP_2 = 8,
+        FWP_NET_EVENT_TYPE_MAX = 9,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_HEADER4
+    {
+        public FWP_IP_VERSION ipVersion;
+        public FWP_NET_EVENT_TYPE eventType;
+        public ulong timestamp;       // FILETIME (100ns desde 1601)
+        public IntPtr appId;          // FWP_BYTE_BLOB*
+        public uint ipProtocol;
+        public ushort localPort;
+        public ushort ipRemotePort;
+        public uint scopeId;
+        public FWP_BYTE_BLOB localAddr;   // union ipv4/ipv6 (16 bytes)
+        public FWP_BYTE_BLOB remoteAddr;  // union ipv4/ipv6 (16 bytes)
+        public uint localAddrv6;          // byte[16]
+        public uint remoteAddrv6;        // byte[16]
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 56)]
+    public struct FWP_NET_EVENT_UNION4
+    {
+        [FieldOffset(0)] public FWP_NET_EVENT_CLASSIFY_DROP0 classifyDrop;
+        [FieldOffset(0)] public FWP_NET_EVENT_CLASSIFY_ALLOW0 classifyAllow;
+        [FieldOffset(0)] public FWP_NET_EVENT_CLASSIFY_DROP0 classifyDropMac;
+        [FieldOffset(0)] public FWP_NET_EVENT_CLASSIFY_ALLOW0 capabilityDrop;
+        [FieldOffset(0)] public FWP_NET_EVENT_CLASSIFY_DROP0 classifyAleReauthDrop;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_CLASSIFY_DROP0
+    {
+        public uint filterId;
+        public uint layerId;
+        public ushort reauthReason;
+        public ushort originalProfile;
+        public ushort currentProfile;
+        public ushort msFwpDirection;
+        public uint isLoopback;
+        public FWP_BYTE_BLOB rawContext;
+        public FWP_BYTE_BLOB remoteAddr;   // byte[16]
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_CLASSIFY_ALLOW0
+    {
+        public uint filterId;
+        public uint layerId;
+        public ushort reauthReason;
+        public ushort originalProfile;
+        public ushort currentProfile;
+        public ushort msFwpDirection;
+        public uint isLoopback;
+        public FWP_BYTE_BLOB rawContext;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT4
+    {
+        public FWP_NET_EVENT_HEADER4 header;
+        public FWP_NET_EVENT_UNION4 union4;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_ENUM_TEMPLATE4
+    {
+        public FWP_NET_EVENT_TYPE eventType;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_SUBSCRIPTION0
+    {
+        public IntPtr enumTemplate;   // FWP_NET_EVENT_ENUM_TEMPLATE4*
+        public uint flags;
+        public Guid sessionKey;       // no usado (0)
+        public Guid providerKey;      // provider a filtrar (Guid* si flags & 0x8)
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWP_NET_EVENT_ARRAY4
+    {
+        public uint numEvents;
+        public IntPtr events;         // FWP_NET_EVENT4*
+    }
+
+    public enum FWP_IP_VERSION : uint
+    {
+        FWP_IP_VERSION_V4 = 0,
+        FWP_IP_VERSION_V6 = 1,
+        FWP_IP_VERSION_NONE = 2,
+        FWP_IP_VERSION_MAX = 3,
+    }
+
+    public delegate void FwpNetEventCallback4(
+        IntPtr context,
+        IntPtr eventArray);   // FWP_NET_EVENT_ARRAY4*
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmNetEventSubscribe4(
+        IntPtr engineHandle,
+        in FWP_NET_EVENT_SUBSCRIPTION0 subscription,
+        FwpNetEventCallback4 callback,
+        IntPtr context,
+        out IntPtr subscriptionHandle);
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmNetEventUnsubscribe0(
+        IntPtr engineHandle,
+        IntPtr subscriptionHandle);
+
+    // ===================== BORRADO POR GUID (boton de panico / limpieza) =====================
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmFilterDeleteByKey0(
+        IntPtr engineHandle,
+        in Guid key);
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmSubLayerDeleteByKey0(
+        IntPtr engineHandle,
+        in Guid key);
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmProviderDeleteByKey0(
+        IntPtr engineHandle,
+        in Guid key);
+
+    // ---- Enumeracion de filtros (para limpieza por sublayer) ----
+    public enum FWP_FILTER_ENUM_TYPE : uint
+    {
+        FWP_FILTER_ENUM_BY_KEY = 0,
+        FWP_FILTER_ENUM_BY_LAYER = 1,
+        BY_SUBLAYER2 = 2,
+    }
+
+    public const uint FWP_FILTER_ENUM_FLAG_BEST_TERMINATING = 0x00000010;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FWPM_FILTER_ENUM_TEMPLATE0
+    {
+        public IntPtr providerKey;     // GUID* (NULL = cualquiera)
+        public Guid layerKey;
+        public FWP_FILTER_ENUM_TYPE enumType;
+        public uint flags;
+        public Guid subLayerKey;
+    }
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmFilterCreateEnumHandle0(
+        IntPtr engineHandle,
+        IntPtr enumTemplate,
+        out IntPtr enumHandle);
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmFilterEnum0(
+        IntPtr engineHandle,
+        IntPtr enumHandle,
+        uint numEntriesRequested,
+        out IntPtr entries,
+        out uint numEntriesReturned);
+
+    [DllImport("fwpuclnt.dll")]
+    public static extern uint FwpmFilterDestroyEnumHandle0(
+        IntPtr engineHandle,
+        IntPtr enumHandle);
 
     // ===================== P/INVOKE =====================
 

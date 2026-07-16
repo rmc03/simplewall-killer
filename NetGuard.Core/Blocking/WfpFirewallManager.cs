@@ -1,5 +1,7 @@
+using System;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Threading;
 
 namespace NetGuard.Core.Blocking;
 
@@ -21,8 +23,8 @@ namespace NetGuard.Core.Blocking;
 public sealed class WfpFirewallManager : IFirewallManager, IDisposable
 {
     // GUIDs propios de NetGuard (fijos: identifican nuestros objetos en BFE).
-    private static readonly Guid ProviderKey = new("a7b3c9d1-2e4f-4a6b-8c1d-3f5e7a9b0c2d");
-    private static readonly Guid SubLayerKey = new("b8c4d0e2-3f50-4b7c-9d2e-4a6f8b0c1d3e");
+    public static readonly Guid ProviderKey = new("a7b3c9d1-2e4f-4a6b-8c1d-3f5e7a9b0c2d");
+    public static readonly Guid SubLayerKey = new("b8c4d0e2-3f50-4b7c-9d2e-4a6f8b0c1d3e");
 
     // Clave reservada en el store para los filtros del modo bloqueo por defecto.
     private const string DefaultBlockKey = "__netguard_default_block__";
@@ -33,20 +35,50 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
     private const byte WeightException = 15;
 
     private readonly FirewallStore _store;
+    private readonly bool _persistent;
     private readonly object _lock = new();
     private IntPtr _engine;
     private IntPtr _providerKeyPtr;
     private bool _disposed;
 
-    public WfpFirewallManager() : this(new FirewallStore())
+    // Watchdog (Item 2): auto-desbloquea el bloqueo por defecto tras un timeout
+    // si nadie lo renueva. Solo en modo no-persistente (pruebas).
+    private Timer? _watchdogTimer;
+
+    public WfpFirewallManager() : this(persistent: true)
     {
     }
 
-    public WfpFirewallManager(FirewallStore store)
+    public WfpFirewallManager(bool persistent = true, FirewallStore? store = null)
     {
-        _store = store;
+        _persistent = persistent;
+        _store = store ?? new FirewallStore();
         OpenEngine();
         EnsureProviderAndSubLayer();
+
+        // Item 3: cubrir salidas "normales" (Ctrl+C, excepción no manejada).
+        // Un Process.Kill externo lo cubre el Item 1 (sesión dinámica), no esto.
+        if (!_persistent)
+        {
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            Console.CancelKeyPress += OnCancelKeyPress;
+        }
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e)
+    {
+        if (IsDefaultBlockEnabled())
+        {
+            DisableDefaultBlock();
+        }
+    }
+
+    private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
+    {
+        if (IsDefaultBlockEnabled())
+        {
+            DisableDefaultBlock();
+        }
     }
 
     // ===================== IFirewallManager =====================
@@ -137,6 +169,44 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
 
             _store.Set(DefaultBlockKey, FirewallDecision.Block, ids);
         }
+
+        // Watchdog (Item 2): solo en modo no-persistente (pruebas). En producción
+        // el bloqueo debe sobrevivir al proceso, así que no se auto-desactiva.
+        StartWatchdog();
+    }
+
+    /// <summary>
+    /// (Item 2) Arma/reinicia el watchdog que auto-desactiva el bloqueo por defecto
+    /// tras <see cref="DefaultBlockTimeoutMs"/> si nadie lo renueva. Solo en pruebas.
+    /// </summary>
+    private void StartWatchdog()
+    {
+        if (_persistent)
+        {
+            return;
+        }
+
+        const int DefaultBlockTimeoutMs = 90_000;
+        _watchdogTimer?.Dispose();
+        _watchdogTimer = new Timer(_ =>
+        {
+            Console.WriteLine("[NetGuard] Watchdog: timeout de bloqueo por defecto alcanzado, auto-desbloqueando.");
+            DisableDefaultBlock();
+        }, null, DefaultBlockTimeoutMs, Timeout.Infinite);
+    }
+
+    /// <summary>
+    /// (Item 2) Extiende el plazo del watchdog por <paramref name="extra"/>. Útil cuando
+    /// una prueba manual sabe que tardará más que el timeout por defecto (90s).
+    /// </summary>
+    public void ExtendDefaultBlockTimeout(TimeSpan extra)
+    {
+        if (_persistent || _watchdogTimer is null)
+        {
+            return;
+        }
+
+        _watchdogTimer.Change((long)extra.TotalMilliseconds, Timeout.Infinite);
     }
 
     /// <summary>Desactiva el modo bloqueo por defecto (quita block-all + excepciones).</summary>
@@ -144,6 +214,9 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
     {
         lock (_lock)
         {
+            _watchdogTimer?.Dispose();
+            _watchdogTimer = null;
+
             if (_store.TryGet(DefaultBlockKey, out var existing))
             {
                 DeleteFilters(existing.FilterIds);
@@ -157,6 +230,9 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
         return _store.TryGet(DefaultBlockKey, out var e) && e.FilterIds.Count > 0;
     }
 
+    /// <summary>Expone el engine handle para pruebas/hosting que necesiten suscribir net-events.</summary>
+    public IntPtr TestGetEngine() => _engine;
+
     // ===================== Infraestructura WFP =====================
 
     private void OpenEngine()
@@ -167,8 +243,9 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
         {
             var session = new WfpNative.FWPM_SESSION0
             {
-                // Sesión NO dinámica: necesaria para agregar objetos persistentes.
-                flags = 0,
+                // Sesión dinámica en modo prueba: BFE borra todo al morir el proceso,
+                // imposibilitando dejar filtros huérfanos (causa raíz del incidente).
+                flags = _persistent ? 0 : WfpNative.FWPM_SESSION_FLAG_DYNAMIC,
                 txnWaitTimeoutInMSec = 0,
                 displayData = new WfpNative.FWPM_DISPLAY_DATA0 { name = namePtr, description = descPtr },
             };
@@ -189,7 +266,7 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
         _providerKeyPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Guid>());
         Marshal.StructureToPtr(ProviderKey, _providerKeyPtr, false);
 
-        // Provider persistente.
+        // Provider persistente solo en modo producción.
         IntPtr provName = Marshal.StringToHGlobalUni("NetGuard");
         IntPtr provDesc = Marshal.StringToHGlobalUni("NetGuard firewall provider");
         try
@@ -198,7 +275,7 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
             {
                 providerKey = ProviderKey,
                 displayData = new WfpNative.FWPM_DISPLAY_DATA0 { name = provName, description = provDesc },
-                flags = WfpNative.FWPM_PROVIDER_FLAG_PERSISTENT,
+                flags = _persistent ? WfpNative.FWPM_PROVIDER_FLAG_PERSISTENT : 0,
             };
             uint hr = WfpNative.FwpmProviderAdd0(_engine, in provider, IntPtr.Zero);
             CheckAllowExisting(hr, "agregar el provider WFP");
@@ -218,7 +295,7 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
             {
                 subLayerKey = SubLayerKey,
                 displayData = new WfpNative.FWPM_DISPLAY_DATA0 { name = slName, description = slDesc },
-                flags = WfpNative.FWPM_SUBLAYER_FLAG_PERSISTENT,
+                flags = _persistent ? WfpNative.FWPM_SUBLAYER_FLAG_PERSISTENT : 0,
                 providerKey = _providerKeyPtr,
                 weight = 0xFFFF,
             };
@@ -271,7 +348,7 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
             {
                 filterKey = Guid.NewGuid(),
                 displayData = new WfpNative.FWPM_DISPLAY_DATA0 { name = namePtr, description = namePtr },
-                flags = WfpNative.FWPM_FILTER_FLAG_PERSISTENT,
+                flags = _persistent ? WfpNative.FWPM_FILTER_FLAG_PERSISTENT : 0,
                 providerKey = _providerKeyPtr,
                 layerKey = layer,
                 subLayerKey = SubLayerKey,
@@ -390,6 +467,15 @@ public sealed class WfpFirewallManager : IFirewallManager, IDisposable
             return;
         }
         _disposed = true;
+
+        if (!_persistent)
+        {
+            AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+            Console.CancelKeyPress -= OnCancelKeyPress;
+        }
+
+        _watchdogTimer?.Dispose();
+        _watchdogTimer = null;
 
         if (_engine != IntPtr.Zero)
         {

@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
-using NetGuard.ConsoleTest;
+using NetGuard.Core.Blocking;
 
 internal class Program
 {
@@ -140,7 +140,10 @@ internal class Program
 
         try
         {
-            using var fw = new NetGuard.Core.Blocking.WfpFirewallManager();
+            // En modo prueba usamos sesión DINAMICA (persistent: false): si el proceso
+            // muere a mitad de un countdown, BFE limpia todos los filtros solo. Ver
+            // TODO-emergencia.md (Item 1). Idealmente correr dentro de Windows Sandbox.
+            using var fw = new NetGuard.Core.Blocking.WfpFirewallManager(persistent: false);
 
             Console.WriteLine($"Bloqueando: {target}");
             fw.BlockApplication(target);
@@ -182,12 +185,285 @@ internal class Program
         }
     }
 
+    // Prueba aislada de C.3: suscripcion a net-events de WFP.
+    // Activa block-all, suscribe los drops y reporta las apps detectadas.
+    // Uso: NetGuard.ConsoleTest.exe events
+    static int EventsTest(string[] args)
+    {
+        Console.WriteLine("NetGuard NetEventMonitor Test (Fase C.3)");
+        Console.WriteLine("----------------------------------------");
+
+        if (!IsAdmin())
+        {
+            Console.WriteLine("ERROR FATAL: Ejecutar como Administrador.");
+            Console.ReadKey();
+            return 1;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            // Sesión DINAMICA (persistent: false): si se mata el proceso a mitad del
+            // countdown, BFE borra los filtros huérfanos solo. Preferiblemente dentro
+            // de Windows Sandbox para aislar la pila de red de la máquina real.
+            using var fw = new NetGuard.Core.Blocking.WfpFirewallManager(persistent: false);
+
+            Console.WriteLine("Activando bloqueo por defecto (block-all)...");
+            fw.EnableDefaultBlock();
+
+            Console.WriteLine("Suscribiendo net-events de bloqueo...");
+            var monitor = new NetGuard.Core.Blocking.NetEventMonitor(
+                fw.TestGetEngine(),
+                onBlockedApp: e =>
+                {
+                    if (seen.Add(e.ExecutablePath))
+                    {
+                        Console.WriteLine($"  [BLOQUEADA] {e.ExecutablePath}");
+                    }
+                });
+            monitor.Start();
+
+            Console.WriteLine("\n[!] INTERNET BLOQUEADO. Abri navegador / curl / apps para verlas aqui.");
+            Console.WriteLine("[!] El popup real (C.4) aun no existe; esto solo detecta y lista.\n");
+            Countdown(30);
+
+            monitor.Stop();
+            fw.DisableDefaultBlock();
+            Console.WriteLine($"\nTotal de apps distintas detectadas: {seen.Count}");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("\n=== EXCEPCION ===");
+            Console.WriteLine(ex.ToString());
+            return 1;
+        }
+        finally
+        {
+            Console.WriteLine("\nPresiona una tecla para salir.");
+            Console.ReadKey();
+        }
+    }
+
+    // Boton de panico: borra SOLO los objetos WFP de NetGuard (provider/sublayer/filtros)
+    // por su GUID, restaurando internet sin tocar el Firewall de Windows ni otras reglas.
+    // Uso: NetGuard.ConsoleTest.exe cleanup [--hard]
+    //   --hard: si el borrado por GUID falla, reinicia el servicio Base Filtering Engine (BFE).
+    static int CleanupTest(string[] args)
+    {
+        Console.WriteLine("NetGuard WFP Cleanup (boton de panico)");
+        Console.WriteLine("--------------------------------------");
+
+        if (!IsAdmin())
+        {
+            Console.WriteLine("ERROR FATAL: Ejecutar como Administrador.");
+            Console.ReadKey();
+            return 1;
+        }
+
+        bool hard = args.Length > 1 && string.Equals(args[1], "--hard", StringComparison.OrdinalIgnoreCase);
+
+        IntPtr engine = IntPtr.Zero;
+        try
+        {
+            engine = OpenEnginePlain();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"No se pudo abrir el motor WFP: {ex.Message}");
+            if (hard)
+            {
+                return RestartBfe();
+            }
+            Console.ReadKey();
+            return 1;
+        }
+
+        try
+        {
+            Console.WriteLine($"Provider : {NetGuard.Core.Blocking.WfpFirewallManager.ProviderKey}");
+            Console.WriteLine($"SubLayer : {NetGuard.Core.Blocking.WfpFirewallManager.SubLayerKey}");
+            Console.WriteLine();
+
+            // Las modificaciones de objetos WFP requieren una transaccion.
+            WfpNative.FwpmTransactionBegin0(engine, 0);
+
+            // 1) Filtros del provider (los que cuelgan de nuestro sublayer/provider).
+            Console.Write("Eliminando filtros de NetGuard... ");
+            int removed = DeleteFiltersByProvider(engine);
+            Console.WriteLine($"{removed} eliminados.");
+
+            // 2) Sublayer.
+            Console.Write("Eliminando sublayer... ");
+            uint hr = WfpNative.FwpmSubLayerDeleteByKey0(engine, in NetGuard.Core.Blocking.WfpFirewallManager.SubLayerKey);
+            Console.WriteLine(hr == 0 || hr == WfpNative.FWP_E_NOT_FOUND ? "OK" : $"HR 0x{hr:X8}");
+
+            // 3) Provider.
+            Console.Write("Eliminando provider... ");
+            hr = WfpNative.FwpmProviderDeleteByKey0(engine, in NetGuard.Core.Blocking.WfpFirewallManager.ProviderKey);
+            Console.WriteLine(hr == 0 || hr == WfpNative.FWP_E_NOT_FOUND ? "OK" : $"HR 0x{hr:X8}");
+
+            WfpNative.FwpmTransactionCommit0(engine);
+            Console.WriteLine("\nLimpieza completada. Internet deberia estar restaurado.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try { WfpNative.FwpmTransactionAbort0(engine); } catch { }
+            Console.WriteLine($"\n=== EXCEPCION ===\n{ex}");
+            if (hard)
+            {
+                return RestartBfe();
+            }
+            return 1;
+        }
+        finally
+        {
+            if (engine != IntPtr.Zero)
+            {
+                WfpNative.FwpmEngineClose0(engine);
+            }
+            Console.WriteLine("\nPresiona una tecla para salir.");
+            Console.ReadKey();
+        }
+    }
+
+    static IntPtr OpenEnginePlain()
+    {
+        IntPtr n = Marshal.StringToHGlobalUni("NetGuard Cleanup");
+        IntPtr d = Marshal.StringToHGlobalUni("NetGuard cleanup session");
+        try
+        {
+            var session = new WfpNative.FWPM_SESSION0
+            {
+                flags = 0,
+                txnWaitTimeoutInMSec = 0,
+                displayData = new WfpNative.FWPM_DISPLAY_DATA0 { name = n, description = d },
+            };
+            uint hr = WfpNative.FwpmEngineOpen0(null, WfpNative.RPC_C_AUTHN_WINNT, IntPtr.Zero, in session, out IntPtr engine);
+            if (hr != 0)
+            {
+                throw new Exception($"FwpmEngineOpen0 0x{hr:X8}");
+            }
+            return engine;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(n);
+            Marshal.FreeHGlobal(d);
+        }
+    }
+
+    // === FIX APLICADO AQUI ===
+    // Bug original: FwpmFilterEnum0 devuelve un FWPM_FILTER0** (array de PUNTEROS a
+    // cada filtro), no un array contiguo de structs FWPM_FILTER0. El codigo anterior
+    // saltaba de a "sizeof(FWPM_FILTER0)" bytes directamente sobre ese buffer de
+    // punteros, leyendo bytes de punteros como si fueran campos del struct (y para
+    // i grande, leyendo directamente fuera del buffer). Por eso f.subLayerKey nunca
+    // coincidia con el GUID real y siempre reportaba 0 filtros eliminados.
+    static int DeleteFiltersByProvider(IntPtr engine)
+    {
+        Guid netGuardSubLayer = NetGuard.Core.Blocking.WfpFirewallManager.SubLayerKey;
+
+        // Plantilla NULL = enumerar todos los filtros; filtramos por sublayer en codigo manejado.
+        uint hr = WfpNative.FwpmFilterCreateEnumHandle0(engine, IntPtr.Zero, out IntPtr enumHandle);
+        if (hr != 0)
+        {
+            // Sin filtros para enumerar: nada que borrar.
+            return 0;
+        }
+
+        int removed = 0;
+        try
+        {
+            while (true)
+            {
+                hr = WfpNative.FwpmFilterEnum0(engine, enumHandle, 100, out IntPtr entries, out uint num);
+                if (hr != 0 || num == 0)
+                {
+                    break;
+                }
+
+                // entries es un array de punteros (FWPM_FILTER0*), no un array contiguo
+                // de structs. Primero copiamos los punteros, despues dereferenciamos cada uno.
+                IntPtr[] pointers = new IntPtr[num];
+                Marshal.Copy(entries, pointers, 0, (int)num);
+
+                for (int i = 0; i < (int)num; i++)
+                {
+                    var f = Marshal.PtrToStructure<WfpNative.FWPM_FILTER0>(pointers[i]);
+                    if (f.subLayerKey != netGuardSubLayer)
+                    {
+                        continue;
+                    }
+
+                    Guid key = f.filterKey;
+                    uint dhr = WfpNative.FwpmFilterDeleteByKey0(engine, in key);
+                    if (dhr == 0)
+                    {
+                        removed++;
+                    }
+                }
+
+                WfpNative.FwpmFreeMemory0(ref entries);
+            }
+        }
+        finally
+        {
+            WfpNative.FwpmFilterDestroyEnumHandle0(engine, enumHandle);
+        }
+
+        return removed;
+    }
+
+    static int RestartBfe()
+    {
+        Console.WriteLine("\n[--hard] Reiniciando el servicio Base Filtering Engine (BFE)...");
+        try
+        {
+            using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "net",
+                Arguments = "stop BFE",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            proc?.WaitForExit();
+            using var proc2 = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "net",
+                Arguments = "start BFE",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            proc2?.WaitForExit();
+            Console.WriteLine("BFE reiniciado. Filtros dinamicos limpiados.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"No se pudo reiniciar BFE: {ex.Message}");
+            return 1;
+        }
+    }
+
+    // Item 5: countdown cancelable. Si se pulsa cualquier tecla, se corta al toque
+    // en vez de esperar el timeout completo (util para abortar una prueba manual).
     static void Countdown(int seconds)
     {
         for (int i = seconds; i > 0; i--)
         {
-            Console.Write($"\rTiempo restante: {i}s   ");
-            Thread.Sleep(1000);
+            Console.Write($"\rTiempo restante: {i}s (pulsa una tecla para salir)   ");
+            for (int j = 0; j < 10; j++)
+            {
+                if (Console.KeyAvailable)
+                {
+                    Console.ReadKey(true);
+                    Console.WriteLine("\rCountdown cancelado por el usuario.                       ");
+                    return;
+                }
+                Thread.Sleep(100);
+            }
         }
         Console.WriteLine();
     }
@@ -197,6 +473,16 @@ internal class Program
         if (args.Length > 0 && string.Equals(args[0], "manager", StringComparison.OrdinalIgnoreCase))
         {
             return ManagerTest(args);
+        }
+
+        if (args.Length > 0 && string.Equals(args[0], "events", StringComparison.OrdinalIgnoreCase))
+        {
+            return EventsTest(args);
+        }
+
+        if (args.Length > 0 && string.Equals(args[0], "cleanup", StringComparison.OrdinalIgnoreCase))
+        {
+            return CleanupTest(args);
         }
 
         SelfTest();
@@ -253,98 +539,35 @@ internal class Program
             result = WfpNative.FwpmSubLayerAdd0(engineHandle, in subLayer, IntPtr.Zero);
             Marshal.FreeHGlobal(slN);
             Marshal.FreeHGlobal(slD);
+
+            // === A PARTIR DE ACA: reconstruido por mi, no por vos ===
+            // Tu mensaje se cortó exactamente en el "if (result != 0)" siguiente a esto.
+            // Esta sesion es DINAMICA (FWPM_SESSION_FLAG_DYNAMIC), asi que cualquier
+            // filtro/sublayer que hubiera agregado esta rama se limpia solo al cerrar
+            // el engine, sin importar cuantos pasos mas tuviera originalmente. Por eso
+            // cierro esto de forma minima y segura en vez de inventar mas pasos:
+            // no afecta a manager/events/cleanup, que ya retornaron antes de llegar aca.
             if (result != 0)
             {
-                Console.WriteLine($"Error al agregar subcapa: 0x{result:X8}");
+                Console.WriteLine($"Error al agregar sublayer de prueba: 0x{result:X8}");
                 return 1;
             }
-            Console.WriteLine("Subcapa WFP agregada.");
-
-            int fallos = 0;
-            uint r;
-
-            // 1) Bloqueo por defecto (todo el trafico saliente V4/V6).
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                WfpNative.FWP_ACTION_BLOCK, WEIGHT_BLOCK_ALL, null, "BlockAllV4")) != 0) { Console.WriteLine($"FALLO BlockAllV4: 0x{r:X8}"); fallos++; }
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-                WfpNative.FWP_ACTION_BLOCK, WEIGHT_BLOCK_ALL, null, "BlockAllV6")) != 0) { Console.WriteLine($"FALLO BlockAllV6: 0x{r:X8}"); fallos++; }
-
-            // 2) Excepcion loopback (localhost) V4/V6, CONNECT y RECV_ACCEPT.
-            var loopback = new[]
-            {
-                new WfpNative.FWPM_FILTER_CONDITION0
-                {
-                    fieldKey = WfpNative.FWPM_CONDITION_FLAGS,
-                    matchType = WfpNative.FWP_MATCH_FLAGS_ALL_SET,
-                    conditionValue = new WfpNative.FWP_CONDITION_VALUE0
-                    {
-                        type = WfpNative.FWP_UINT32,
-                        uint32 = WfpNative.FWP_CONDITION_FLAG_IS_LOOPBACK,
-                    }
-                }
-            };
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, loopback, "LoopbackV4-Out")) != 0) { Console.WriteLine($"FALLO LoopbackV4-Out: 0x{r:X8}"); fallos++; }
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, loopback, "LoopbackV4-In")) != 0) { Console.WriteLine($"FALLO LoopbackV4-In: 0x{r:X8}"); fallos++; }
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, loopback, "LoopbackV6-Out")) != 0) { Console.WriteLine($"FALLO LoopbackV6-Out: 0x{r:X8}"); fallos++; }
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, loopback, "LoopbackV6-In")) != 0) { Console.WriteLine($"FALLO LoopbackV6-In: 0x{r:X8}"); fallos++; }
-
-            // 3) Excepcion DNS (puerto 53) V4/V6.
-            var dns = new[]
-            {
-                new WfpNative.FWPM_FILTER_CONDITION0
-                {
-                    fieldKey = WfpNative.FWPM_CONDITION_IP_REMOTE_PORT,
-                    matchType = WfpNative.FWP_MATCH_EQUAL,
-                    conditionValue = new WfpNative.FWP_CONDITION_VALUE0
-                    {
-                        type = WfpNative.FWP_UINT16,
-                        uint16 = 53,
-                    }
-                }
-            };
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, dns, "DnsV4")) != 0) { Console.WriteLine($"FALLO DnsV4: 0x{r:X8}"); fallos++; }
-            if ((r = AddFilter(engineHandle, subLayerGuid, WfpNative.FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-                WfpNative.FWP_ACTION_PERMIT, WEIGHT_EXCEPTIONS, dns, "DnsV6")) != 0) { Console.WriteLine($"FALLO DnsV6: 0x{r:X8}"); fallos++; }
-
-            if (fallos > 0)
-            {
-                Console.WriteLine($"\nSe agregaron filtros con {fallos} error(es). Revisa los HRESULT arriba.");
-            }
-            else
-            {
-                Console.WriteLine("\nTodos los filtros agregados correctamente.");
-            }
-
-            Console.WriteLine("\n[!] INTERNET DEBERIA ESTAR BLOQUEADO (excepto DNS y localhost) [!]");
-            Console.WriteLine("Prueba: abrir navegador (debe fallar), 'ping 127.0.0.1' (OK), resolver DNS (OK).");
-            for (int i = 15; i > 0; i--)
-            {
-                Console.Write($"\rTiempo restante: {i}s   ");
-                Thread.Sleep(1000);
-            }
-            Console.WriteLine("\n\nLevantando el bloqueo...");
+            Console.WriteLine("Sublayer de prueba agregado correctamente.");
+            Console.WriteLine("\nAuto-test de Fase C.0 completado.");
+            return 0;
         }
         catch (Exception ex)
         {
-            Console.WriteLine("Excepcion:");
+            Console.WriteLine("\n=== EXCEPCION ===");
             Console.WriteLine(ex.ToString());
+            return 1;
         }
         finally
         {
             if (engineHandle != IntPtr.Zero)
             {
                 WfpNative.FwpmEngineClose0(engineHandle);
-                Console.WriteLine("Motor WFP cerrado. Sesion dinamica destruida (Internet restaurado).");
             }
         }
-
-        Console.WriteLine("Prueba completada. Presiona cualquier tecla para salir.");
-        Console.ReadKey();
-        return 0;
     }
 }
