@@ -8,9 +8,9 @@ kernel `NetworkTCPIP` provider) and blocks applications at the kernel level usin
 built with **WPF + WPF-UI** (Fluent Design) and ships as a single, portable executable.
 
 > **Blocking engine:** the original design used the Windows Firewall COM API
-> (`HNetCfg.FwPolicy2`). That module was fully replaced by a native **WFP** engine in
-> Fase C — see [`TODO-v2.md`](TODO-v2.md) and the migration notes below. The old COM
-> `FirewallRuleManager` only survives as a one-time migration source (COM → WFP).
+> (`HNetCfg.FwPolicy2`). That module was fully replaced by a native **WFP** engine.
+> The old COM `FirewallRuleManager` only survives as a one-time migration source
+> (COM → WFP).
 
 ## Status
 
@@ -29,9 +29,10 @@ built with **WPF + WPF-UI** (Fluent Design) and ships as a single, portable exec
 | C.2 | COM → WFP one-time migration | ✅ Done |
 | C.5 | Coordinator wired to `IFirewallManager` (WFP) | ✅ Done |
 
-See [`TODO.md`](TODO.md) (Fases 0–7) and [`TODO-v2.md`](TODO-v2.md) (Fases A–F, WFP
-engine) for the full, phase-by-phase implementation plan. The incident-hardening work
-is tracked in [`TODO-emergencia.md`](TODO-emergencia.md).
+> **Implementation plan:** the WFP engine, the COM→WFP migration and the
+> incident-hardening work are tracked in the project's local planning notes
+> (kept out of version control). This README is self-contained; the source files
+> under `NetGuard.Core/Blocking/` are the source of truth for the blocking engine.
 
 ## Requirements
 
@@ -77,9 +78,9 @@ dotnet run --project NetGuard.ConsoleTest
 ```
 
 > ⚠️ Any test that calls `EnableDefaultBlock()` / `events` / `manager` with real
-> blocking must run inside **Windows Sandbox** (see `TODO-emergencia.md` — a crashed
-> persistent default-block previously cut the host's internet). The console harness
-> uses a dynamic WFP session so a crash there auto-releases the filters.
+> blocking must run inside **Windows Sandbox** — a crashed persistent default-block
+> previously cut the host's internet. The console harness uses a dynamic WFP session
+> so a crash there auto-releases the filters.
 
 ## Dependencies / offline restore
 
